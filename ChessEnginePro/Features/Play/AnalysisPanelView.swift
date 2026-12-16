@@ -23,6 +23,7 @@ struct AnalysisPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if environment.isDemoSession { sharedSessionBanner }
             progressBar
             headerRow
             if isExpanded {
@@ -61,6 +62,31 @@ struct AnalysisPanelView: View {
     }
 
     private var hasEvaluation: Bool { !analysis.candidates.isEmpty }
+
+    // MARK: - Shared analysis
+
+    /// A shared demo session is opened on purpose and every participant must
+    /// see that engine support is active. The banner is never shown in a
+    /// running game against a human - that mode stays locked.
+    private var sharedSessionBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text("Gemeinsame Analyse aktiv · Engine-Unterstützung für alle sichtbar")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.accentMuted)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Gemeinsame Analyse aktiv. Engine-Unterstützung ist für alle Beteiligten sichtbar.")
+    }
 
     // MARK: - Progress
 
@@ -156,6 +182,10 @@ struct AnalysisPanelView: View {
                     .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 QualityBadge(quality: best.quality, compact: true)
+                Text(best.quality.localizedTitle)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.qualityColor(best.quality))
+                    .lineLimit(1)
                 Text(best.pvSAN.dropFirst().prefix(4).joined(separator: " "))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Theme.secondaryText)
@@ -322,6 +352,9 @@ struct AnalysisPanelView: View {
                 Pill(text: browser.pageMode.localizedTitle,
                      color: browser.pageMode.isOnlineGame ? Theme.warning : Theme.secondaryText,
                      icon: browser.pageMode.sfSymbol)
+                if environment.isDemoSession {
+                    Pill(text: "Gemeinsame Analyse", color: Theme.accent, icon: "person.2.fill")
+                }
                 if let snapshot = analysis.liveSnapshot {
                     Text("Zug \(snapshot.ply) · \(snapshot.source.localizedTitle)")
                         .font(.system(size: 9))

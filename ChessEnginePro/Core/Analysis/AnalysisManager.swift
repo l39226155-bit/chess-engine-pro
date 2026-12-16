@@ -219,7 +219,12 @@ final class AnalysisManager: ObservableObject {
             statusMessage = "Stellung ungültig – Analyse abgebrochen."
             return
         }
-        syncLivePosition(reason: .edit)
+        // A detected position is already published and validated by `ingest`.
+        // Only mirror again when the board and the snapshot actually differ, so
+        // the same position is never processed twice.
+        if liveSync.snapshot?.fen != position.fen || liveSync.snapshot?.ply != moveLog.count {
+            syncLivePosition(reason: .edit)
+        }
 
         let engine = activeEngine
         let base = settings.settings.limits
@@ -595,7 +600,7 @@ final class AnalysisManager: ObservableObject {
         depth = 0
         nodes = 0
         syncLivePosition(reason: .reset)
-        analyze(debounce: false)
+        evaluateIfEnabled()
     }
 
     func setBoard(_ newBoard: Board) {

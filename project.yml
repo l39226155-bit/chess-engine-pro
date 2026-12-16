@@ -16,8 +16,8 @@ settings:
     CLANG_CXX_LIBRARY: "libc++"
     SWIFT_STRICT_CONCURRENCY: minimal
     SWIFT_EMIT_LOC_STRINGS: NO
-    MARKETING_VERSION: "2.5.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "2.6.0"
+    CURRENT_PROJECT_VERSION: "9"
     DEAD_CODE_STRIPPING: YES
     ENABLE_NS_ASSERTIONS: NO
 
@@ -65,7 +65,23 @@ targets:
     scheme:
       testTargets:
         - ChessEngineProTests
+        - ChessEngineProUITests
       gatherCoverageData: false
+
+  ChessEngineProUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ChessEngineProUITests
+    dependencies:
+      - target: ChessEnginePro
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chessenginepro.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ChessEnginePro
+        SWIFT_VERSION: "5.9"
 
   ChessEngineProTests:
     type: bundle.unit-test

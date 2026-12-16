@@ -39,7 +39,7 @@ struct RootView: View {
                 .environmentObject(environment.browser)
         }
         .onAppear {
-            if settings.settings.engineEnabled {
+            if settings.settings.engineEnabled, settings.settings.autoAnalyze {
                 environment.analysis.analyze()
             }
         }

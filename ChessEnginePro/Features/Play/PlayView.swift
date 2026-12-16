@@ -19,6 +19,7 @@ struct PlayView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if environment.isDemoSession { sharedSessionBar }
             webArea
             AnalysisPanelView()
         }
@@ -147,6 +148,30 @@ struct PlayView: View {
                                      ? "Stellung wird synchronisiert"
                                      : "Noch keine Stellung erkannt")
         }
+    }
+
+    /// Explicit notice for a shared demo session: everybody looking at the
+    /// screen sees that Stockfish is active.
+    private var sharedSessionBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text("Gemeinsame Demo-Sitzung – Engine für alle Beteiligten sichtbar")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Theme.accentMuted)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.divider).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Gemeinsame Demo-Sitzung. Engine-Unterstützung ist für alle Beteiligten sichtbar.")
     }
 
     // MARK: - Page

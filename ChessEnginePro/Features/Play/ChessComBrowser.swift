@@ -96,6 +96,9 @@ final class ChessComBrowser: NSObject, ObservableObject {
     func startIfNeeded() {
         guard !hasStarted else { return }
         hasStarted = true
+        // GUI tests run without network access and without a loading spinner,
+        // so the native interface can be checked deterministically.
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting") { return }
         if webView.url == nil {
             load(Self.homeURL)
         }

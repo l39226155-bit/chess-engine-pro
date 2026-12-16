@@ -76,10 +76,25 @@ jobs:
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -destination 'platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest' \
+            -only-testing:ChessEngineProTests \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             | tee artifacts/test.log
+
+      - name: Run GUI tests (simulator)
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -destination 'platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest' \
+            -only-testing:ChessEngineProUITests \
+            -derivedDataPath DerivedData \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            | tee artifacts/ui-test.log
 
       - name: Archive app (unsigned)
         run: |
@@ -123,6 +138,7 @@ jobs:
           name: build-logs
           path: |
             artifacts/test.log
+            artifacts/ui-test.log
             artifacts/archive.log
           if-no-files-found: ignore
           retention-days: 7

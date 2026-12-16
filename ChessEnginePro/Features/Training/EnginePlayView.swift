@@ -20,11 +20,17 @@ final class EnginePlaySession: ObservableObject {
     @Published private(set) var isGameOver = false
     @Published private(set) var depth = 8
 
-    private let engine: ChessEngine
+    private var engine: ChessEngine?
     private var task: Task<Void, Never>?
     private var undoStack: [(board: Board, san: String)] = []
 
-    init(engine: ChessEngine) {
+    init(engine: ChessEngine? = nil) {
+        self.engine = engine
+    }
+
+    /// Uses the central engine owned by EngineManager. No second engine is
+    /// created for training games.
+    func configure(engine: ChessEngine) {
         self.engine = engine
     }
 
@@ -32,10 +38,12 @@ final class EnginePlaySession: ObservableObject {
         !isThinking && !isGameOver && board.sideToMove == humanColor
     }
 
-    var engineName: String { engine.displayName }
+    var engineName: String { engine?.displayName ?? StockfishBuild.displayName }
 
-    func newGame(humanColor: PieceColor, depth: Int) {
+    func newGame(engine: ChessEngine, humanColor: PieceColor, depth: Int) {
         task?.cancel()
+        self.engine?.stop()
+        self.engine = engine
         engine.stop()
         engine.setOption("MultiPV", value: "1")
         board = Board()
@@ -73,7 +81,7 @@ final class EnginePlaySession: ObservableObject {
     func undo() {
         guard !isThinking, !undoStack.isEmpty else { return }
         task?.cancel()
-        engine.stop()
+        engine?.stop()
 
         var restored: Board?
         var removed = 0
@@ -96,7 +104,7 @@ final class EnginePlaySession: ObservableObject {
 
     func resign() {
         task?.cancel()
-        engine.stop()
+        engine?.stop()
         isThinking = false
         isGameOver = true
         statusText = "Partie aufgegeben."
@@ -104,7 +112,7 @@ final class EnginePlaySession: ObservableObject {
 
     func stop() {
         task?.cancel()
-        engine.stop()
+        engine?.stop()
         isThinking = false
     }
 
@@ -116,6 +124,11 @@ final class EnginePlaySession: ObservableObject {
             statusText = board.status.localizedDescription
             return
         }
+        guard let engine = self.engine else {
+            isThinking = false
+            statusText = "Keine Engine verfügbar."
+            return
+        }
         isThinking = true
         statusText = "\(engine.displayName) rechnet …"
         let fen = board.fen
@@ -124,7 +137,7 @@ final class EnginePlaySession: ObservableObject {
         task = Task { [weak self] in
             guard let self = self else { return }
             var bestMove: Move?
-            for await update in self.engine.analyze(fen: fen, limits: limits) {
+            for await update in engine.analyze(fen: fen, limits: limits) {
                 if Task.isCancelled { break }
                 if let score = update.lines.first?.score {
                     self.evaluation = score
@@ -168,11 +181,7 @@ struct EnginePlayView: View {
     @EnvironmentObject private var environment: AppEnvironment
     @EnvironmentObject private var stats: TrainingStatsStore
 
-    @StateObject private var session = EnginePlaySession(
-        engine: StockfishBuild.isLinked
-            ? (StockfishEngine.shared as ChessEngine)
-            : (FallbackEngine() as ChessEngine)
-    )
+    @StateObject private var session = EnginePlaySession()
 
     @State private var selectedColor: PieceColor = .white
     @State private var strength: Int = 8
@@ -201,7 +210,10 @@ struct EnginePlayView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { environment.analysis.stop() }
+        .onAppear {
+            session.configure(engine: environment.engineManager.engine)
+            environment.analysis.stop()
+        }
         .onDisappear { session.stop() }
     }
 
@@ -240,7 +252,10 @@ struct EnginePlayView: View {
 
                 Button {
                     environment.analysis.stop()
-                    session.newGame(humanColor: selectedColor, depth: strength)
+                    environment.engineManager.configure()
+                    session.newGame(engine: environment.engineManager.engine,
+                                    humanColor: selectedColor,
+                                    depth: strength)
                     stats.recordGame()
                     gameStarted = true
                 } label: {

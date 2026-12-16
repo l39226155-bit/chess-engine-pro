@@ -139,6 +139,13 @@ final class SettingsStore: ObservableObject {
     }
 
     init() {
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting") {
+            // Deterministic GUI tests: no automatic engine search at launch.
+            var testDefaults = AppSettings()
+            testDefaults.autoAnalyze = false
+            settings = testDefaults
+            return
+        }
         settings = SettingsStore.load()
     }
 
