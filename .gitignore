@@ -25,3 +25,9 @@ Build/Stockfish-stub/
 
 # --- lokale Tools (GitHub CLI) ---
 .tools/
+.ci-tools/
+
+# --- ChessMaster (Electron) ---
+chessmaster/node_modules/
+chessmaster/dist/
+chessmaster/.cache/

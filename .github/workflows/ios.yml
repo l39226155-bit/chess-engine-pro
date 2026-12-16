@@ -11,31 +11,36 @@ on:
       runner:
         description: "macOS runner label"
         required: false
-        default: macos-15
+        default: macos-15-intel
       simulator:
-        description: "Simulator name for the unit tests"
+        description: "Simulator name for the tests"
         required: false
         default: iPhone 16
       sim_arch:
-        description: "Simulator architecture for Stockfish (arm64 or x86_64)"
+        description: "Simulator architecture (empty = auto: x86_64 on Intel, arm64 on ARM)"
         required: false
-        default: arm64
+        default: ""
 
 permissions:
   contents: write
 
 env:
   STOCKFISH_VERSION: "17.1"
+  XCODEGEN_VERSION: "2.49.1"
   PROJECT: ChessEnginePro.xcodeproj
   SCHEME: ChessEnginePro
+  DEFAULT_RUNNER: macos-15-intel
+  DEFAULT_SIMULATOR: "iPhone 16"
+  SOURCE_HASH_INPUTS: |
+    project.yml
+    scripts/build-stockfish.sh
+    ChessEnginePro/Core/Engine/Bridge
 
 jobs:
   build:
-    name: Build, test and package IPA
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 240
-    env:
-      SIM_ARCHS: ${{ inputs.sim_arch || 'arm64' }}
+    name: Unit tests, archive and IPA
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 150
 
     steps:
       - name: Checkout
@@ -46,55 +51,66 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Restore XcodeGen cache
+        id: xcodegen-cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-tools/xcodegen
+          key: xcodegen-${{ env.XCODEGEN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
 
-      - name: Cache Stockfish build
+      - name: Install XcodeGen
+        run: |
+          bash scripts/install-xcodegen.sh .ci-tools/xcodegen
+          echo "$PWD/.ci-tools/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Stockfish cache
+        id: stockfish-cache
         uses: actions/cache@v4
         with:
           path: |
             Vendor/Stockfish
             Build/Stockfish
-          key: stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.arch }}-v5
+          key: stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-stockfish.sh', 'ChessEnginePro/Core/Engine/Bridge/**') }}-v6
+          restore-keys: |
+            stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build Stockfish (device + simulator)
+        env:
+          SIM_ARCHS: ${{ inputs.sim_arch || '' }}
         run: |
-          chmod +x scripts/*.sh
-          ALLOW_STUB=0 ./scripts/build-stockfish.sh
+          if [ -z "${SIM_ARCHS:-}" ]; then
+            case "${RUNNER_ARCH:-}" in
+              X64|x86_64) echo "SIM_ARCHS=x86_64" >> "$GITHUB_ENV" ;;
+              *) echo "SIM_ARCHS=arm64" >> "$GITHUB_ENV" ;;
+            esac
+          fi
+          ALLOW_STUB=0 bash scripts/build-stockfish.sh
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Show available simulators
-        run: xcrun simctl list devices available | head -40
+      - name: Restore DerivedData cache
+        id: deriveddata-cache
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-build-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-build-
 
-      - name: Run unit tests (chess rules, perft, PGN, engine)
+      - name: Run unit tests (chess rules, perft, PGN, engine, Stockfish chain)
         run: |
           set -o pipefail
           mkdir -p artifacts
           xcodebuild test \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
-            -destination 'platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest' \
+            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
             -only-testing:ChessEngineProTests \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             | tee artifacts/test.log
-
-      - name: Run GUI tests (simulator)
-        run: |
-          set -o pipefail
-          xcodebuild test \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -destination 'platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest' \
-            -only-testing:ChessEngineProUITests \
-            -derivedDataPath DerivedData \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=YES \
-            | tee artifacts/ui-test.log
 
       - name: Archive app (unsigned)
         run: |
@@ -118,10 +134,10 @@ jobs:
           test -d "$APP"
           lipo -info "$APP/ChessEnginePro"
           echo "--- Stockfish symbols ---"
-          nm -g "$APP/ChessEnginePro" | grep -c "stockfish_main" || true
+          nm -g "$APP/ChessEnginePro" | grep -c "stockfish_main"
 
       - name: Package IPA
-        run: ./scripts/package-ipa.sh artifacts/ChessEnginePro.xcarchive artifacts/ChessEnginePro.ipa
+        run: bash scripts/package-ipa.sh artifacts/ChessEnginePro.xcarchive artifacts/ChessEnginePro.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -138,14 +154,95 @@ jobs:
           name: build-logs
           path: |
             artifacts/test.log
-            artifacts/ui-test.log
             artifacts/archive.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ui-tests:
+    name: GUI tests (simulator)
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Restore XcodeGen cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-tools/xcodegen
+          key: xcodegen-${{ env.XCODEGEN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install XcodeGen
+        run: |
+          bash scripts/install-xcodegen.sh .ci-tools/xcodegen
+          echo "$PWD/.ci-tools/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Stockfish cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Vendor/Stockfish
+            Build/Stockfish
+          key: stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-stockfish.sh', 'ChessEnginePro/Core/Engine/Bridge/**') }}-v6
+          restore-keys: |
+            stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build Stockfish (device + simulator)
+        env:
+          SIM_ARCHS: ${{ inputs.sim_arch || '' }}
+        run: |
+          if [ -z "${SIM_ARCHS:-}" ]; then
+            case "${RUNNER_ARCH:-}" in
+              X64|x86_64) echo "SIM_ARCHS=x86_64" >> "$GITHUB_ENV" ;;
+              *) echo "SIM_ARCHS=arm64" >> "$GITHUB_ENV" ;;
+            esac
+          fi
+          ALLOW_STUB=0 bash scripts/build-stockfish.sh
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Restore GUI DerivedData cache
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-
+
+      - name: Run GUI tests (simulator)
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          xcodebuild test \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
+            -only-testing:ChessEngineProUITests \
+            -derivedDataPath DerivedData \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            | tee artifacts/ui-test.log
+
+      - name: Upload GUI test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-logs
+          path: artifacts/ui-test.log
           if-no-files-found: ignore
           retention-days: 7
 
   release:
     name: Publish GitHub release
-    needs: build
+    needs: [build, ui-tests]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -180,6 +277,18 @@ jobs:
             Native iOS App mit eingebetteter Stockfish-Engine, Analysebrett mit
             MultiPV-Pfeilen, Spielstil-Profilen, Trainingssystem und
             Chess.com-Integration.
+
+            **Neu in dieser Version**
+            - Vollständige Kette Erkennung → Validierung → FEN → Synchronisation →
+              Stockfish → MultiPV-Varianten (bester Zug plus zwei weitere) im
+              Analysepanel auf dem Chess.com-Bildschirm.
+            - Eine zentrale Engine-Instanz für Analyse, Training und Partien.
+            - Schutzregel für laufende Partien gegen Menschen unverändert aktiv.
+            - Gemeinsame Demo-Sitzung mit sichtbarem Engine-Hinweis für alle.
+            - Schnellerer CI-Build mit XcodeGen-, Stockfish- und DerivedData-Cache
+              sowie parallelen Unit- und GUI-Tests.
+            - Geprüft durch Unit-, echte Stockfish-Integrations- und GUI-Tests
+              auf dem iOS-Simulator.
 
             **Build-Informationen**
             - Stockfish: ${{ env.STOCKFISH_VERSION }} (statisch für arm64 iOS gebaut)

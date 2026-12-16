@@ -54,25 +54,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(reply.status, .checkmate(winner: .white))
     }
 
-    func testStockfishBridgeIfAvailable() async throws {
-        try XCTSkipUnless(StockfishBuild.isLinked, "Stockfish ist in diesem Build nicht eingebunden")
-
-        let engine = StockfishEngine.shared
-        engine.setOption("MultiPV", value: "2")
-        var finalUpdate: EngineUpdate?
-        for await update in engine.analyze(fen: Board.startFEN, limits: .depth(8, multiPV: 2)) {
-            finalUpdate = update
-            if update.isFinal { break }
-        }
-        guard let update = finalUpdate else {
-            return XCTFail("Stockfish lieferte keine Antwort")
-        }
-        XCTAssertFalse(update.lines.isEmpty)
-        XCTAssertNotNil(update.bestMove)
-        if let move = update.bestMove {
-            XCTAssertTrue(Board().isLegal(move))
-        }
-    }
+    // The real Stockfish bridge is covered end-to-end in
+    // StockfishIntegrationTests (MultiPV, best move, full detection chain).
 
     func testAnalysisStoreRoundTrip() {
         let store = AnalysisStore.shared
