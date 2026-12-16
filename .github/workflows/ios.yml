@@ -29,18 +29,12 @@ env:
   XCODEGEN_VERSION: "2.49.1"
   PROJECT: ChessEnginePro.xcodeproj
   SCHEME: ChessEnginePro
-  DEFAULT_RUNNER: macos-15-intel
-  DEFAULT_SIMULATOR: "iPhone 16"
-  SOURCE_HASH_INPUTS: |
-    project.yml
-    scripts/build-stockfish.sh
-    ChessEnginePro/Core/Engine/Bridge
 
 jobs:
-  build:
-    name: Unit tests, archive and IPA
+  prepare:
+    name: Dependencies (XcodeGen, Stockfish, Xcode project)
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 150
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -57,6 +51,8 @@ jobs:
         with:
           path: .ci-tools/xcodegen
           key: xcodegen-${{ env.XCODEGEN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+          restore-keys: |
+            xcodegen-${{ env.XCODEGEN_VERSION }}-${{ runner.os }}-
 
       - name: Install XcodeGen
         run: |
@@ -89,13 +85,50 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Restore DerivedData cache
+      - name: Upload iOS build dependencies
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-deps
+          path: |
+            Build/Stockfish
+            ChessEnginePro.xcodeproj
+          if-no-files-found: error
+          retention-days: 3
+
+  unit-tests:
+    name: Unit tests (simulator)
+    needs: prepare
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Download iOS build dependencies
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-build-deps
+          path: .
+
+      - name: Boot simulator early
+        run: |
+          SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
+          xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 || true
+
+      - name: Restore unit test DerivedData cache
         id: deriveddata-cache
         uses: actions/cache@v4
         with:
           path: DerivedData
-          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-build-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-unit-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
           restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-unit-
             deriveddata-${{ runner.os }}-${{ runner.arch }}-build-
 
       - name: Run unit tests (chess rules, perft, PGN, engine, Stockfish chain)
@@ -110,11 +143,112 @@ jobs:
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             | tee artifacts/test.log
+
+      - name: Upload unit test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-logs
+          path: artifacts/test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ui-tests:
+    name: GUI tests (simulator)
+    needs: prepare
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Download iOS build dependencies
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-build-deps
+          path: .
+
+      - name: Boot simulator early
+        run: |
+          SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
+          xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 || true
+
+      - name: Restore GUI DerivedData cache
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-build-
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-unit-
+
+      - name: Run GUI tests (simulator)
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          xcodebuild test \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
+            -only-testing:ChessEngineProUITests \
+            -derivedDataPath DerivedData \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | tee artifacts/ui-test.log
+
+      - name: Upload GUI test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-logs
+          path: artifacts/ui-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  archive:
+    name: Archive and IPA
+    needs: prepare
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Download iOS build dependencies
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-build-deps
+          path: .
+
+      - name: Restore archive DerivedData cache
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-archive-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'Config/**', 'scripts/package-ipa.sh') }}-v1
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-archive-
 
       - name: Archive app (unsigned)
         run: |
           set -o pipefail
+          mkdir -p artifacts
           xcodebuild archive \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
@@ -126,6 +260,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             | tee artifacts/archive.log
 
       - name: Verify embedded Stockfish
@@ -147,102 +282,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload build logs
+      - name: Upload archive logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs
-          path: |
-            artifacts/test.log
-            artifacts/archive.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-  ui-tests:
-    name: GUI tests (simulator)
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 120
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-
-      - name: Restore XcodeGen cache
-        uses: actions/cache@v4
-        with:
-          path: .ci-tools/xcodegen
-          key: xcodegen-${{ env.XCODEGEN_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install XcodeGen
-        run: |
-          bash scripts/install-xcodegen.sh .ci-tools/xcodegen
-          echo "$PWD/.ci-tools/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: Restore Stockfish cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            Vendor/Stockfish
-            Build/Stockfish
-          key: stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-stockfish.sh', 'ChessEnginePro/Core/Engine/Bridge/**') }}-v6
-          restore-keys: |
-            stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Build Stockfish (device + simulator)
-        env:
-          SIM_ARCHS: ${{ inputs.sim_arch || '' }}
-        run: |
-          if [ -z "${SIM_ARCHS:-}" ]; then
-            case "${RUNNER_ARCH:-}" in
-              X64|x86_64) echo "SIM_ARCHS=x86_64" >> "$GITHUB_ENV" ;;
-              *) echo "SIM_ARCHS=arm64" >> "$GITHUB_ENV" ;;
-            esac
-          fi
-          ALLOW_STUB=0 bash scripts/build-stockfish.sh
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Restore GUI DerivedData cache
-        uses: actions/cache@v4
-        with:
-          path: DerivedData
-          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-${{ hashFiles('project.yml', 'ChessEnginePro/**', 'ChessEngineProTests/**', 'ChessEngineProUITests/**', 'Config/**') }}-v1
-          restore-keys: |
-            deriveddata-${{ runner.os }}-${{ runner.arch }}-ui-
-
-      - name: Run GUI tests (simulator)
-        run: |
-          set -o pipefail
-          mkdir -p artifacts
-          xcodebuild test \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
-            -only-testing:ChessEngineProUITests \
-            -derivedDataPath DerivedData \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=YES \
-            | tee artifacts/ui-test.log
-
-      - name: Upload GUI test logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ui-test-logs
-          path: artifacts/ui-test.log
+          name: archive-logs
+          path: artifacts/archive.log
           if-no-files-found: ignore
           retention-days: 7
 
   release:
     name: Publish GitHub release
-    needs: [build, ui-tests]
+    needs: [unit-tests, ui-tests, archive]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -285,8 +336,10 @@ jobs:
             - Eine zentrale Engine-Instanz für Analyse, Training und Partien.
             - Schutzregel für laufende Partien gegen Menschen unverändert aktiv.
             - Gemeinsame Demo-Sitzung mit sichtbarem Engine-Hinweis für alle.
-            - Schnellerer CI-Build mit XcodeGen-, Stockfish- und DerivedData-Cache
-              sowie parallelen Unit- und GUI-Tests.
+            - Optionen werden zuverlässig vor dem ersten Stockfish-Suchlauf gesetzt.
+            - Schnellerer CI-Build: Abhängigkeiten einmalig vorbereitet, XcodeGen-,
+              Stockfish- und DerivedData-Caches, parallele Unit-, GUI- und
+              Archive-Jobs sowie ein gemeinsamer GUI-Testlauf.
             - Geprüft durch Unit-, echte Stockfish-Integrations- und GUI-Tests
               auf dem iOS-Simulator.
 

@@ -40,7 +40,9 @@ final class StockfishEngine: ChessEngine {
 
     private var continuation: AsyncStream<EngineUpdate>.Continuation?
     private var readerThread: Thread?
-    private var optionsApplied: [String: String] = [:]
+    private var desiredOptions: [String: String] = [:]
+    private var sentOptions: [String: String] = [:]
+    private var engineStarted = false
     private var bestMoveSignal = DispatchSemaphore(value: 0)
 
     private var searchActive = false
@@ -63,11 +65,13 @@ final class StockfishEngine: ChessEngine {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             self.stateLock.lock()
-            let already = self.optionsApplied[name] == value
-            if !already { self.optionsApplied[name] = value }
+            self.desiredOptions[name] = value
             let searching = self.searchActive
+            let started = self.engineStarted
+            let needsSend = started && !searching && self.sentOptions[name] != value
+            if needsSend { self.sentOptions[name] = value }
             self.stateLock.unlock()
-            guard !already, !searching else { return }
+            guard needsSend else { return }
             sf_write("setoption name \(name) value \(value)")
         }
     }
@@ -127,6 +131,9 @@ final class StockfishEngine: ChessEngine {
     private func beginSearch(fen: String, limits: EngineLimits) {
         guard sf_available() else { return }
         guard sf_start() else { return }
+        stateLock.lock()
+        engineStarted = true
+        stateLock.unlock()
         startReaderIfNeeded()
 
         // Finish an older search first; the UCI loop is strictly sequential.
@@ -142,7 +149,20 @@ final class StockfishEngine: ChessEngine {
             // drain stale signals
         }
 
-        applyOptionIfNeeded("MultiPV", "\(max(1, limits.multiPV))")
+        // Options configured before the engine started were only stored; the
+        // bridge drops pre-start input when Stockfish boots, so send every
+        // pending option now (including the current MultiPV) before "go".
+        stateLock.lock()
+        desiredOptions["MultiPV"] = "\(max(1, limits.multiPV))"
+        var pendingOptions: [(String, String)] = []
+        for (name, value) in desiredOptions where sentOptions[name] != value {
+            sentOptions[name] = value
+            pendingOptions.append((name, value))
+        }
+        stateLock.unlock()
+        for (name, value) in pendingOptions {
+            sf_write("setoption name \(name) value \(value)")
+        }
         sf_write("position fen \(fen)")
 
         var command = "go"
@@ -161,16 +181,6 @@ final class StockfishEngine: ChessEngine {
         stateLock.unlock()
 
         sf_write(command)
-    }
-
-    private func applyOptionIfNeeded(_ name: String, _ value: String) {
-        stateLock.lock()
-        let shouldSend = optionsApplied[name] != value
-        if shouldSend { optionsApplied[name] = value }
-        stateLock.unlock()
-        if shouldSend {
-            sf_write("setoption name \(name) value \(value)")
-        }
     }
 
     // MARK: - Reading

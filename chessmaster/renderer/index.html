@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' app: data:; script-src 'self' app:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' app: https://www.chess.com https://*.chess.com; frame-src https://www.chess.com https://*.chess.com; worker-src 'self' blob: app:;" />
+  <title>ChessMaster</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">♞</div>
+        <div class="brand-text">
+          <strong>ChessMaster</strong>
+          <span>Chess.com · Stockfish</span>
+        </div>
+      </div>
+
+      <div class="browser-controls">
+        <button id="btn-back" class="icon-btn" title="Zurück" aria-label="Zurück">←</button>
+        <button id="btn-forward" class="icon-btn" title="Vorwärts" aria-label="Vorwärts">→</button>
+        <button id="btn-reload" class="icon-btn" title="Neu laden" aria-label="Neu laden">⟳</button>
+        <button id="btn-home" class="icon-btn" title="Chess.com Startseite" aria-label="Chess.com Startseite">⌂</button>
+        <div class="address-bar">
+          <span id="page-mode-badge" class="badge">Chess.com</span>
+          <span id="page-url" class="url-text">https://www.chess.com/</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span id="engine-status" class="status-pill">Engine wird gestartet …</span>
+        <button id="btn-fullscreen" class="text-btn" title="Vollbild">Vollbild</button>
+        <button id="btn-sidebar" class="text-btn" title="Rechtes Panel ein-/ausblenden">Panel</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <section class="browser-pane">
+        <div id="fairplay-banner" class="fairplay-banner" hidden>
+          <span class="lock-icon">🔒</span>
+          <span id="fairplay-text"></span>
+        </div>
+        <div class="webview-wrap">
+          <webview id="chesscom" partition="persist:chesscom" allowpopups></webview>
+          <div id="webview-loading" class="webview-overlay">
+            <div class="spinner"></div>
+            <span>Chess.com wird geladen …</span>
+          </div>
+          <div id="webview-error" class="webview-overlay error" hidden>
+            <strong>Chess.com konnte nicht geladen werden.</strong>
+            <span id="webview-error-text"></span>
+            <button id="btn-retry-web" class="primary-btn">Erneut versuchen</button>
+          </div>
+        </div>
+      </section>
+
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-tabs">
+          <button class="sidebar-tab active" data-tab="analysis">Analyse</button>
+          <button class="sidebar-tab" data-tab="training">Training</button>
+          <button class="sidebar-tab" data-tab="settings">Engine</button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <!-- ANALYSIS TAB -->
+          <section id="tab-analysis" class="tab-panel active">
+            <div class="eval-layout">
+              <div class="eval-bar" id="eval-bar" title="Bewertungsleiste">
+                <div class="eval-fill" id="eval-fill"></div>
+                <div class="eval-mid"></div>
+              </div>
+              <div class="board-column">
+                <div id="board-container"></div>
+                <div class="board-toolbar">
+                  <button id="btn-take-board" class="small-btn">Variante testen</button>
+                  <button id="btn-local-start" class="small-btn">Lokales Brett</button>
+                  <button id="btn-flip" class="small-btn">Drehen</button>
+                  <button id="btn-sync-chesscom" class="small-btn">Von Chess.com</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="position-status" class="position-status">Lokales Analysebrett</div>
+
+            <div class="fen-row">
+              <input id="fen-input" type="text" placeholder="FEN eingeben und laden …" spellcheck="false" />
+              <button id="btn-load-fen" class="small-btn">Laden</button>
+            </div>
+
+            <div class="analysis-summary panel-card">
+              <div id="eval-chip" class="eval-chip">–</div>
+              <div class="summary-text">
+                <div class="best-line">
+                  <span id="best-move-san" class="best-san">–</span>
+                  <span id="best-move-pv" class="pv-line"></span>
+                </div>
+                <div id="analysis-progress" class="muted small">Warte auf Stellung …</div>
+              </div>
+            </div>
+
+            <div class="metrics-grid">
+              <div class="metric"><span>Suchtiefe</span><b id="metric-depth">–</b></div>
+              <div class="metric"><span>Knoten/s</span><b id="metric-nps">–</b></div>
+              <div class="metric"><span>Hash</span><b id="metric-hash">–</b></div>
+              <div class="metric"><span>Denkzeit</span><b id="metric-time">–</b></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h3>Top Moves</h3>
+                <span id="multipv-label" class="muted small">MultiPV 3</span>
+              </div>
+              <ol id="top-moves" class="top-moves">
+                <li class="muted">Noch keine Analyse.</li>
+              </ol>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h3>Zugqualität &amp; Fehlererkennung</h3>
+                <span id="moves-count" class="muted small">0 Züge</span>
+              </div>
+              <div id="played-moves" class="played-moves">
+                <span class="muted">Noch keine Züge gespielt.</span>
+              </div>
+              <div id="last-move-quality" class="quality-result" hidden></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h3>Partie nachträglich analysieren</h3>
+              </div>
+              <div class="pgn-row">
+                <input id="pgn-file" type="file" accept=".pgn,.txt" />
+                <button id="btn-review-pgn" class="small-btn">PGN auswerten</button>
+              </div>
+              <textarea id="pgn-text" rows="3" placeholder="Oder PGN hier einfügen …" spellcheck="false"></textarea>
+              <div id="review-progress" class="review-progress" hidden>
+                <div id="review-progress-fill"></div>
+              </div>
+              <div id="review-summary" class="review-summary muted"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h3>Eröffnung</h3>
+              </div>
+              <div id="opening-info" class="muted">Keine erkannte Eröffnung.</div>
+            </div>
+          </section>
+
+          <!-- TRAINING TAB -->
+          <section id="tab-training" class="tab-panel">
+            <div id="training-lock" class="notice warning" hidden>
+              In einer laufenden Live- oder Tagespartie sind Trainingshilfen und automatische Züge deaktiviert.
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head"><h3>Eigene Trainingspartie</h3></div>
+              <div id="training-status" class="training-status">Lokale Trainingsstellung – Engine-Hinweise verfügbar.</div>
+              <div class="form-row">
+                <label>Deine Farbe
+                  <select id="training-color">
+                    <option value="white">Weiß</option>
+                    <option value="black">Schwarz</option>
+                  </select>
+                </label>
+                <label class="checkbox-label">
+                  <input id="training-opponent" type="checkbox" />
+                  Engine als Gegner
+                </label>
+              </div>
+              <div class="button-row">
+                <button id="btn-training-new" class="primary-btn">Neue Trainingspartie</button>
+                <button id="btn-training-undo" class="small-btn">Zug zurück</button>
+                <button id="btn-training-reset" class="small-btn">Zurücksetzen</button>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head"><h3>Hinweise &amp; Analyse</h3></div>
+              <p class="muted small">Hinweise zeigen Vorschläge an, ohne automatisch einen Zug auszuführen. Automatische Züge laufen ausschließlich in eigenen lokalen Trainingspartien mit aktiviertem Engine-Gegner.</p>
+              <div class="button-row">
+                <button id="btn-hint" class="small-btn">Nur Hinweis</button>
+                <button id="btn-show-best" class="small-btn">Besten Zug anzeigen</button>
+                <button id="btn-show-reply" class="small-btn">Gegnerische Antwort anzeigen</button>
+                <button id="btn-play-best" class="small-btn">Besten Zug spielen</button>
+              </div>
+              <div id="training-hint-text" class="hint-text muted">Noch kein Hinweis.</div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h3>Eigene Fehler erkennen</h3>
+                <span id="training-move-count" class="muted small">0 Züge</span>
+              </div>
+              <div id="training-errors" class="played-moves">
+                <span class="muted">Noch keine Züge in dieser Trainingspartie.</span>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head"><h3>Eröffnungen untersuchen</h3></div>
+              <select id="opening-select" class="full-width"></select>
+              <div class="button-row">
+                <button id="btn-load-opening" class="small-btn">Linie laden</button>
+                <button id="btn-opening-prev" class="small-btn">← Zug</button>
+                <button id="btn-opening-next" class="small-btn">Zug →</button>
+              </div>
+              <div id="opening-explorer-status" class="muted small">Wähle eine Eröffnung.</div>
+            </div>
+          </section>
+
+          <!-- SETTINGS TAB -->
+          <section id="tab-settings" class="tab-panel">
+            <div class="panel-card">
+              <div class="card-head"><h3>Engine</h3></div>
+
+              <label class="setting-row">
+                <span>Engine auswählen</span>
+                <select id="set-engine"></select>
+              </label>
+              <div class="setting-actions">
+                <button id="btn-redownload" class="small-btn">Engine erneut herunterladen</button>
+                <div id="download-progress-wrap" class="download-progress" hidden>
+                  <div id="download-progress-fill"></div>
+                </div>
+                <div id="download-progress" class="muted small"></div>
+              </div>
+
+              <label class="setting-row checkbox-row">
+                <span>Limit Strength (manuelle Stärke-Einstellungen aktiv)</span>
+                <input id="set-limit-strength" type="checkbox" />
+              </label>
+
+              <label class="setting-row">
+                <span>Move Time Seconds</span>
+                <input id="set-move-time" type="number" min="0.1" max="120" step="0.1" />
+              </label>
+
+              <label class="setting-row">
+                <span>Search Depth (0 = Zugzeit, max. 99)</span>
+                <input id="set-search-depth" type="number" min="0" max="99" step="1" />
+              </label>
+
+              <label class="setting-row">
+                <span>Hash MB</span>
+                <input id="set-hash" type="number" min="16" max="2048" step="16" />
+              </label>
+
+              <label class="setting-row">
+                <span>Skill Level (-1 = deaktiviert, 0–20)</span>
+                <input id="set-skill" type="number" min="-1" max="20" step="1" />
+              </label>
+
+              <label class="setting-row">
+                <span>Top Moves Shown (MultiPV)</span>
+                <input id="set-top-moves" type="number" min="1" max="5" step="1" />
+              </label>
+
+              <label class="setting-row">
+                <span>Engine Elo (1320–3190)</span>
+                <input id="set-elo" type="number" min="1320" max="3190" step="10" />
+              </label>
+
+              <label class="setting-row checkbox-row">
+                <span>Clock-Based Move Time</span>
+                <input id="set-clock-based" type="checkbox" />
+              </label>
+
+              <div class="two-col">
+                <label class="setting-row compact">
+                  <span>Uhrzeit (Sek.)</span>
+                  <input id="set-clock-time" type="number" min="5" max="7200" step="1" />
+                </label>
+                <label class="setting-row compact">
+                  <span>Inkrement (Sek.)</span>
+                  <input id="set-clock-inc" type="number" min="0" max="180" step="1" />
+                </label>
+              </div>
+              <div id="clock-effective" class="muted small"></div>
+
+              <div id="engine-info" class="engine-info small muted"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head"><h3>Fehlererkennung</h3></div>
+              <label class="setting-row">
+                <span>Ungenauigkeit ab (Centipawns)</span>
+                <input id="set-inaccuracy" type="number" min="10" max="500" step="5" />
+              </label>
+              <label class="setting-row">
+                <span>Fehler ab (Centipawns)</span>
+                <input id="set-mistake" type="number" min="20" max="800" step="5" />
+              </label>
+              <label class="setting-row">
+                <span>Grober Fehler ab (Centipawns)</span>
+                <input id="set-blunder" type="number" min="30" max="1500" step="5" />
+              </label>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head"><h3>Lokales Training</h3></div>
+              <label class="setting-row">
+                <span>Random Move Delay (ms)</span>
+                <input id="set-random-delay" type="number" min="0" max="10000" step="50" />
+              </label>
+              <label class="setting-row checkbox-row">
+                <span>Auto New Game im Trainingsmodus</span>
+                <input id="set-auto-new" type="checkbox" />
+              </label>
+              <label class="setting-row checkbox-row">
+                <span>Auto Resign on Mate im Trainingsmodus</span>
+                <input id="set-auto-resign" type="checkbox" />
+              </label>
+              <label class="setting-row checkbox-row">
+                <span>Pfeile anzeigen</span>
+                <input id="set-show-arrows" type="checkbox" />
+              </label>
+              <div class="button-row">
+                <button id="btn-reset-settings" class="small-btn">Einstellungen zurücksetzen</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <div id="promotion-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h3>Umwandlung wählen</h3>
+        <div class="promotion-choices">
+          <button data-promotion="q" class="promo-btn" title="Dame">♛<span>Dame</span></button>
+          <button data-promotion="r" class="promo-btn" title="Turm">♜<span>Turm</span></button>
+          <button data-promotion="b" class="promo-btn" title="Läufer">♝<span>Läufer</span></button>
+          <button data-promotion="n" class="promo-btn" title="Springer">♞<span>Springer</span></button>
+        </div>
+        <button id="btn-promotion-cancel" class="small-btn">Abbrechen</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

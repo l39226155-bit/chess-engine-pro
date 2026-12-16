@@ -1,0 +1,20 @@
+{
+  "name": "chessmaster",
+  "version": "1.0.0",
+  "description": "ChessMaster – integrierter Chess.com-Client mit lokaler Stockfish-WASM-Engine, Analyse, Training und Engine-Einstellungen",
+  "main": "main.cjs",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/settings.test.js tests/uciParser.test.js tests/moveQuality.test.js tests/chesscom.test.js",
+    "smoke": "electron . --smoke-test"
+  },
+  "dependencies": {
+    "chess.js": "1.4.0",
+    "stockfish": "19.0.2"
+  },
+  "devDependencies": {
+    "electron": "45.8.0"
+  }
+}

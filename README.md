@@ -14,8 +14,8 @@ unter der die Engine-Analyse direkt mitläuft.
 | Bereich | Umsetzung |
 |---|---|
 | **Chess.com** | WKWebView mit persistenter Sitzung (`WKWebsiteDataStore.default()`), kompakter Kopf (Verbindung, Login, Synchronisation), Kurzmenü für Start/Online/Puzzles/Profil/Login, Sitzung löschen. Anmeldung ausschließlich über die offizielle Chess.com-Seite. |
-| **Ein Bildschirm** | Chess.com und Stockfish sind zusammengeführt: unter der WebView sitzt ein kompaktes Analysepanel (Bewertung, bester Zug mit Zugqualität, zwei weitere Varianten, Tiefe, n/s, Fortschritt) mit aufklappbarem Detailbereich (FEN, Validierung, Version, Modus, Synchronzähler). Eine Engine-Instanz, ein `AnalysisManager`. |
-| **Modi** | Computer-, Trainings- und Analysepartien werden analysiert, beendete Partien ebenfalls. In einer laufenden Partie gegen einen Menschen wird die Stellung nur gespiegelt – keine Engine. Gemeinsame Demo-Sitzungen sind ausdrücklich gekennzeichnet. |
+| **Ein Bildschirm** | Chess.com und Stockfish sind zusammengeführt: unter der WebView sitzt ein kompaktes Analysepanel (Bewertung, bester Zug mit Zugqualität als Symbol und Text, zwei weitere Varianten, Tiefe, n/s, Fortschritt) mit aufklappbarem Detailbereich (FEN, Validierung, Version, Modus, Synchronzähler). Eine Engine-Instanz, ein `AnalysisManager` – auch das Trainingsspiel gegen die Engine nutzt den zentralen `EngineManager`. |
+| **Modi** | Computer-, Trainings- und Analysepartien werden analysiert, beendete Partien ebenfalls. In einer laufenden Partie gegen einen Menschen wird die Stellung nur gespiegelt – keine Engine, die Schutzregel ist unveränderlich. Gemeinsame Demo-Sitzungen sind ausdrücklich gekennzeichnet: Banner im Analysebrett, im Analysepanel und auf dem Chess.com-Bildschirm. |
 | **Stockfish** | Offizielle Stockfish-Quellen (17.1) werden im Build zu einer statischen iOS-Bibliothek kompiliert und **im App-Prozess** über das UCI-Protokoll angesteuert (eigener `std::cin`/`std::cout`-Transport, siehe `StockfishBridge.mm`). |
 | **Fallback** | Ist die Bibliothek nicht eingebunden, übernimmt eine vollständige Swift-Engine (Alpha-Beta + Quiescence + MultiPV), damit Analyse, Training und Partien immer funktionieren. |
 | **Analysebrett** | Tap-to-move, legale Zugvorschläge, letzter Zug, Schach-Markierung, animierte Figuren, 5 Brettdesigns, 3 Figurenstile, Koordinaten, Brett drehen. |
@@ -78,14 +78,23 @@ Stub-Bibliothek und die App nutzt automatisch die eingebaute Swift-Engine
 ### Tests
 
 ```bash
+# Unit- und Engine-Tests (inkl. echter Stockfish-Kette)
 xcodebuild test -project ChessEnginePro.xcodeproj -scheme ChessEnginePro \
-  -destination 'platform=iOS Simulator,name=iPhone 16'
+  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -only-testing:ChessEngineProTests
+
+# GUI-Tests (Chess.com-Bildschirm, Analysepanel, Demo-Banner)
+xcodebuild test -project ChessEnginePro.xcodeproj -scheme ChessEnginePro \
+  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -only-testing:ChessEngineProUITests
 ```
 
 Abgedeckt: Perft (Startstellung, Kiwipete, En-passant-/Umwandlungsstellung),
 FEN-Rundreise, Rochade (inkl. Rochade durch bedrohtes Feld), En passant,
 Umwandlung, Matt/Patt, SAN-Disambiguierung, PGN-Parsing/-Export, Qualitäts- und
-Stil-Invarianten, gebündelte Trainingsdaten, Fallback-Engine, SQLite-Store.
+Stil-Invarianten, gebündelte Trainingsdaten, Fallback-Engine, SQLite-Store,
+Stockfish-MultiPV und die vollständige Kette Erkennung → FEN → Synchronisation →
+Stockfish → drei Varianten (`StockfishIntegrationTests`).
 
 ### Trainingsdaten neu erzeugen
 
@@ -104,16 +113,35 @@ eindeutiger Materialgewinn). Aktueller Stand: 58 Aufgaben, 14 Eröffnungen.
 
 Workflow: [`.github/workflows/ios.yml`](.github/workflows/ios.yml)
 
-1. **Checkout** auf `macos-15`, Xcode via `setup-xcode`.
-2. **Stockfish** wird für `iphoneos/arm64` und `iphonesimulator/arm64` kompiliert
-   (mit Cache) – inkl. Nachweis, dass das Symbol `stockfish_main` vorhanden ist.
-3. **XcodeGen** erzeugt das Projekt.
-4. **Unit-Tests** laufen auf dem iOS-Simulator.
-5. **Archiv** (`generic/platform=iOS`, ohne Signierung) und **IPA-Packaging**
+1. **`prepare`** (einmalig): Checkout auf `macos-15-intel` (bzw. Eingabe `runner`),
+   Xcode via `setup-xcode`, **XcodeGen 2.49.1** aus dem Cache installieren oder
+   gepinnt herunterladen, **Stockfish** für `iphoneos/arm64` und den Simulator
+   (Auto-Erkennung `x86_64`/`arm64`) mit Cache bauen und das Xcode-Projekt mit
+   XcodeGen erzeugen. `Build/Stockfish` und `ChessEnginePro.xcodeproj` werden als
+   Artefakt `ios-build-deps` an die Folgejobs weitergegeben.
+2. **`unit-tests`**, **`ui-tests`** und **`archive`** laufen danach **parallel**
+   auf eigenen Runnern. Jeder Job lädt nur das Dependency-Artefakt und nutzt
+   seinen eigenen DerivedData-Cache mit Quell-Hash-Key und Fallback-Prefix.
+3. **Unit-Tests** (Regeln, Perft, PGN, Engine, echte Stockfish-Kette inkl.
+   MultiPV) laufen auf dem iOS-Simulator. Der Simulator wird schon während der
+   Kompilierung gestartet.
+4. **GUI-Tests** (`ChessEngineProUITests`) prüfen den Chess.com-Bildschirm mit
+   Analysepanel sowie das sichtbare Demo-Banner in einem gemeinsamen App-Start.
+5. **Archiv** (`generic/platform=iOS`, ohne Signierung), Nachweis von
+   `stockfish_main` in der App-Binary und **IPA-Packaging**
    (`Payload/ChessEnginePro.app` → ZIP).
-6. **Artefakt** `ChessEnginePro-ipa` steht 30 Tage zum Download bereit.
-7. **Release-Job** (bei Tag `v*` oder manuellem Start) erstellt automatisch eine
-   Versionsnummer, ein GitHub-Release und lädt die IPA als Asset hoch.
+6. **Artefakt** `ChessEnginePro-ipa` steht 30 Tage zum Download bereit; Logs
+   liegen in `unit-test-logs`, `ui-test-logs` und `archive-logs`.
+7. **Release-Job** (bei Tag `v*` oder manuellem Start, nach allen drei Jobs)
+   erstellt automatisch eine Versionsnummer, ein GitHub-Release und lädt die IPA
+   als Asset hoch.
+
+Cache-Keys: XcodeGen `xcodegen-<version>-<os>-<arch>`, Stockfish
+`stockfish-<version>-<os>-<arch>-<hash aus Build-Skript und Bridge>-v6`,
+DerivedData `deriveddata-<os>-<arch>-<unit|ui|archive>-<quellhash>-v1`, jeweils
+mit `restore-keys`-Prefix-Fallback. Stockfish wird nur neu kompiliert, wenn sich
+`scripts/build-stockfish.sh` oder die Bridge-Quellen ändern (oder der Cache
+fehlt).
 
 IPA herunterladen: *Actions → iOS Build & Release → letzter Lauf → Artifacts*
 oder über die Release-Seite. Lokal entstehen die Dateien unter `artifacts/`
@@ -139,9 +167,11 @@ git push -u origin main
   ```
   Der Release-Job lädt die IPA als Asset an `.../releases/tag/v1.0.0` hoch.
 
-Beim ersten Lauf dauert der Stockfish-Build einige Minuten (danach greift der
-Cache). Schlägt der Build fehl, zeigen die Artefakte `build-logs` den vollständigen
-Test- und Archiv-Log.
+Beim ersten Lauf (kalter Cache) dauern Stockfish-Build und Xcode-Kompilierung
+einige Minuten. Danach greifen XcodeGen-, Stockfish- und DerivedData-Cache;
+Folgeläufe brauchen nur noch inkrementelle Kompilierung, die kurzen Tests und
+das IPA-Packaging. Schlägt ein Job fehl, zeigen `unit-test-logs`,
+`ui-test-logs` und `archive-logs` die vollständigen Logs.
 
 ---
 
@@ -224,17 +254,22 @@ keine zweite Berechnung die bearbeitete Stellung überschreibt.
 
 **EngineManager.** Zentraler Besitzer der Engine: wählt Backend (Stockfish oder
 eingebaute Engine), setzt Threads/Hash/MultiPV und ist der einzige Ort, der
-`stop()` aufruft. Bei `scenePhase == .background` werden Berechnungen pausiert,
-beim Zurückkehren setzt `AnalysisManager.resumeAfterBackground()` sie fort.
+`stop()` aufruft. Auch das Trainingsspiel gegen die Engine (`EnginePlaySession`)
+bekommt die Engine aus dem `EngineManager` – es wird keine zweite Engine-Instanz
+erzeugt. Bei `scenePhase == .background` werden Berechnungen pausiert, beim
+Zurückkehren setzt `AnalysisManager.resumeAfterBackground()` sie fort.
 
 **LivePositionSync.** Jede Brettänderung (Zug, Undo, Reset, Editor, PGN-Import,
 Sprung zu Ply) läuft durch `LivePositionSync.publish(...)`. Vor der Übergabe an
 Stockfish wird die Stellung validiert: FEN-Rundreise, genau ein König je Seite,
 keine Bauern auf der Grundlinie, Gegner nicht im Schach, En-passant-Feld
 konsistent. Unveränderte Stellungen werden dedupliziert; erst danach startet die
-Engine neu. Der Snapshot enthält FEN, Zugrecht, letzten Zug (SAN), Ply,
-Zugfolge, Spielende und die Zugart (Rochade, En passant, Umwandlung, Doppelschritt,
-Schlagen) – sichtbar im Analysepanel inkl. Fortschrittsbalken (Tiefe/Zeit).
+Engine neu. Ein Analyse-Start prüft zuerst, ob die Stellung bereits synchron
+ist, damit dieselbe Stellung bei der Live-Erkennung nicht doppelt verarbeitet
+wird (`syncStats.duplicates` bleibt bei einer neuen erkannten Stellung 0). Der
+Snapshot enthält FEN, Zugrecht, letzten Zug (SAN), Ply, Zugfolge, Spielende und
+die Zugart (Rochade, En passant, Umwandlung, Doppelschritt, Schlagen) – sichtbar
+im Analysepanel inkl. Fortschrittsbalken (Tiefe/Zeit).
 
 **Tests:** `ChessEngineProTests/LiveSyncTests.swift` deckt Veröffentlichung,
 Deduplizierung, Zugarten, Matt-Erkennung und alle Ablehnungsgründe ab.
@@ -318,9 +353,11 @@ konfigurierbar und wird nirgends umgangen.
 
 **Gemeinsame Demo-Sitzung.** Über Home → „Demo-Sitzung (Pass-and-Play)“ startet
 eine ausdrücklich gekennzeichnete Sitzung auf dem App-Brett: zwei Spieler am
-selben Gerät, Engine für beide sichtbar (Banner über dem Brett, Beenden-Knopf).
-Sie schaltet keine Online-Partie frei – sie ist der ehrliche Weg, die
-Engine-Integration im Unterricht vorzuführen.
+selben Gerät, Engine für beide sichtbar (Banner über dem Brett, im Analysepanel
+„Gemeinsame Analyse aktiv · Engine-Unterstützung für alle sichtbar", zusätzlich
+auf dem Chess.com-Bildschirm, Beenden-Knopf). Sie schaltet keine Online-Partie
+frei – sie ist der ehrliche Weg, die Engine-Integration im Unterricht
+vorzuführen.
 
 **Ehrliche FEN.** Der Fallback kennzeichnet in `FenConfidence`, welche Felder
 verifiziert sind. Zugrecht ohne Uhr, Rochaderechte, En-passant-Feld,
@@ -344,10 +381,10 @@ Umgebung ohne iPhone nicht möglich.
 
 ## 8. Version
 
-`2.5.0` (Build 8) · Marketing-Version in `project.yml` (`MARKETING_VERSION`).
+`2.6.0` (Build 9) · Marketing-Version in `project.yml` (`MARKETING_VERSION`).
 ---
 
-## 9. Qualitätsprüfung (v2.5)
+## 9. Qualitätsprüfung (v2.6)
 
 **Automatisch geprüft (GitHub Actions, iOS-Simulator):**
 
@@ -385,3 +422,29 @@ Umgebung ohne iPhone nicht möglich.
 liefern keine Stellung; virtuelle Zuglisten ohne SAN führen zum Brett-Fallback
 mit „geschätzt". In Online-Partien zeigt das Panel keine Engine-Vorschläge; für
 Analyse, Training und Partien gegen den Computer ist die Analyse freigeschaltet.
+
+---
+
+## 7. ChessMaster (Electron-Desktop-App)
+
+Zusätzlich zum iOS-Projekt liegt in [`chessmaster/`](chessmaster/README.md) die
+eigenständige Desktop-App **ChessMaster**: integrierter Chess.com-Browser
+(Electron-WebView), lokale **Stockfish-19-WASM-Engine** in einem separaten
+Utility-Prozess über UCI, Analysefenster (Bewertungsleiste, Centipawns/Matt,
+Tiefe, n/s, Hash, Denkzeit, PV, Top Moves, Pfeile), Zugqualität und
+Fehlererkennung, Trainingsmodus (Hinweise, Engine-Antwort, Zugvergleich,
+Undo, Umwandlung, Auto New Game, Auto Resign on Mate, Random Move Delay,
+PGN-Auswertung, Eröffnungs-Explorer), Engine-Einstellungen mit automatischer
+Speicherung sowie Spielmodus-Erkennung mit Fair-Play-Sperre für laufende Live-
+und Tagespartien.
+
+```bash
+cd chessmaster
+npm install
+npm test        # 25 Unit-Tests (Node Test Runner)
+npm run smoke   # Electron-Smoke-Test mit echter Stockfish-Analyse
+npm start       # App starten
+```
+
+Die App nutzt keine externen Schach-APIs; Chess.com wird ausschließlich als
+Webseite angezeigt und die Engine läuft vollständig lokal.

@@ -4,6 +4,7 @@
 //
 //  GUI checks on the iOS simulator: the merged Chess.com + Stockfish screen,
 //  the expandable analysis panel and the visible shared demo session banner.
+//  Both flows run in one app launch to keep simulator UI tests fast.
 //
 
 import XCTest
@@ -14,16 +15,12 @@ final class LiveIntegrationUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launchApp() -> XCUIApplication {
+    func testChessComPanelAndSharedDemoSession() {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        return app
-    }
 
-    func testChessComScreenShowsEnginePanel() {
-        let app = launchApp()
-
+        // Flow 1: Chess.com screen and expandable analysis panel.
         let chessComTab = app.buttons["Chess.com"].firstMatch
         XCTAssertTrue(chessComTab.waitForExistence(timeout: 15))
         chessComTab.tap()
@@ -38,10 +35,11 @@ final class LiveIntegrationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Brett"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Neu"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Drehen"].waitForExistence(timeout: 5))
-    }
 
-    func testDemoSessionShowsSharedEngineVisibility() {
-        let app = launchApp()
+        // Flow 2: Shared demo session with visible engine banner.
+        let homeTab = app.buttons["Home"].firstMatch
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
+        homeTab.tap()
 
         let demoButton = app.buttons["Demo-Sitzung (Pass-and-Play)"]
         XCTAssertTrue(demoButton.waitForExistence(timeout: 15))
