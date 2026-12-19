@@ -34,6 +34,8 @@ jobs:
   prepare:
     name: Dependencies (XcodeGen, Stockfish, Xcode project)
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    env:
+      SIM_ARCHS: ${{ inputs.sim_arch }}
     timeout-minutes: 60
 
     steps:
@@ -71,15 +73,7 @@ jobs:
             stockfish-${{ env.STOCKFISH_VERSION }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build Stockfish (device + simulator)
-        env:
-          SIM_ARCHS: ${{ inputs.sim_arch || '' }}
         run: |
-          if [ -z "${SIM_ARCHS:-}" ]; then
-            case "${RUNNER_ARCH:-}" in
-              X64|x86_64) echo "SIM_ARCHS=x86_64" >> "$GITHUB_ENV" ;;
-              *) echo "SIM_ARCHS=arm64" >> "$GITHUB_ENV" ;;
-            esac
-          fi
           ALLOW_STUB=0 bash scripts/build-stockfish.sh
 
       - name: Generate Xcode project
@@ -99,6 +93,8 @@ jobs:
     name: Unit tests (simulator)
     needs: prepare
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    env:
+      SIM_ARCHS: ${{ inputs.sim_arch }}
     timeout-minutes: 90
 
     steps:
@@ -116,10 +112,11 @@ jobs:
           name: ios-build-deps
           path: .
 
-      - name: Boot simulator early
+      - name: Boot simulator early (background)
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 || true
+          nohup xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 &
+          echo "Simulator boot started in background while Xcode builds."
 
       - name: Restore unit test DerivedData cache
         id: deriveddata-cache
@@ -159,6 +156,8 @@ jobs:
     name: GUI tests (simulator)
     needs: prepare
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    env:
+      SIM_ARCHS: ${{ inputs.sim_arch }}
     timeout-minutes: 60
 
     steps:
@@ -176,10 +175,11 @@ jobs:
           name: ios-build-deps
           path: .
 
-      - name: Boot simulator early
+      - name: Boot simulator early (background)
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 || true
+          nohup xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 &
+          echo "Simulator boot started in background while Xcode builds."
 
       - name: Restore GUI DerivedData cache
         uses: actions/cache@v4
@@ -220,6 +220,8 @@ jobs:
     name: Archive and IPA
     needs: prepare
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    env:
+      SIM_ARCHS: ${{ inputs.sim_arch }}
     timeout-minutes: 60
 
     steps:
@@ -266,10 +268,16 @@ jobs:
       - name: Verify embedded Stockfish
         run: |
           APP="artifacts/ChessEnginePro.xcarchive/Products/Applications/ChessEnginePro.app"
+          LIB="Build/Stockfish/iphoneos/libstockfish.a"
           test -d "$APP"
           lipo -info "$APP/ChessEnginePro"
-          echo "--- Stockfish symbols ---"
-          nm -g "$APP/ChessEnginePro" | grep -c "stockfish_main"
+          echo "--- Stockfish library ---"
+          lipo -archs "$LIB"
+          nm -g "$LIB" 2>/dev/null | grep "stockfish_main" >/dev/null
+          echo "stockfish_main found in device library"
+          echo "--- Stockfish strings in app binary ---"
+          strings -a "$APP/ChessEnginePro" | grep -i "stockfish" | head -5
+          strings -a "$APP/ChessEnginePro" | grep -iq "stockfish"
 
       - name: Package IPA
         run: bash scripts/package-ipa.sh artifacts/ChessEnginePro.xcarchive artifacts/ChessEnginePro.ipa

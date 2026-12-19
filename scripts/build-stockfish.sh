@@ -22,7 +22,8 @@ SRC="$SRC_PARENT/src"
 OUT="$ROOT/Build/Stockfish"
 ALLOW_STUB="${ALLOW_STUB:-0}"
 MIN_IOS="17.0"
-SIM_ARCHS="${SIM_ARCHS:-arm64}"
+HOST_ARCH="$(uname -m)"
+SIM_ARCHS="${SIM_ARCHS:-$HOST_ARCH}"
 
 log() { printf '\n\033[1;32m== %s ==\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31m!! %s\033[0m\n' "$*" >&2; }
@@ -155,7 +156,9 @@ build_slice() {
     libtool -static -o "$OUT/$platform/libstockfish.a" $objects
     xcrun strip -x "$OUT/$platform/libstockfish.a" 2>/dev/null || true
 
-    if ! nm -g "$OUT/$platform/libstockfish.a" 2>/dev/null | grep -q "stockfish_main"; then
+    # Do not use `grep -q` here: with `pipefail` nm can receive SIGPIPE when
+    # grep exits early and the pipeline would look like a failure.
+    if ! nm -g "$OUT/$platform/libstockfish.a" 2>/dev/null | grep "stockfish_main" >/dev/null; then
         fail "stockfish_main fehlt in der Bibliothek."
         return 1
     fi
@@ -164,25 +167,40 @@ build_slice() {
 }
 
 build_real() {
-    fetch_sources
-    build_slice "iphoneos" "arm64-apple-ios$MIN_IOS" "arm64"
+    fetch_sources || return 1
+    build_slice "iphoneos" "arm64-apple-ios$MIN_IOS" "arm64" || return 1
 
     local sim_libs=()
     for arch in $SIM_ARCHS; do
-        build_slice "iphonesimulator-$arch" "$arch-apple-ios$MIN_IOS-simulator" "$arch"
+        build_slice "iphonesimulator-$arch" "$arch-apple-ios$MIN_IOS-simulator" "$arch" || return 1
         sim_libs+=("$OUT/iphonesimulator-$arch/libstockfish.a")
     done
 
     mkdir -p "$OUT/iphonesimulator"
-    lipo -create "${sim_libs[@]}" -output "$OUT/iphonesimulator/libstockfish.a"
+    lipo -create "${sim_libs[@]}" -output "$OUT/iphonesimulator/libstockfish.a" || return 1
     rm -rf "$OUT"/iphonesimulator-*
+}
+
+lib_has_stockfish() {
+    local lib="$1"
+    [[ -f "$lib" ]] || return 1
+    nm -g "$lib" 2>/dev/null | grep "stockfish_main" >/dev/null
+}
+
+lib_has_arch() {
+    local lib="$1"
+    local arch="$2"
+    lipo -archs "$lib" 2>/dev/null | tr ' ' '\n' | grep -x "$arch" >/dev/null
 }
 
 if [[ -f "$OUT/iphoneos/libstockfish.a" && -f "$OUT/iphonesimulator/libstockfish.a" ]]; then
     log "Stockfish-Bibliotheken bereits gebaut"
-    nm -g "$OUT/iphoneos/libstockfish.a" | grep -q "stockfish_main" \
-        && exit 0 \
-        || log "Vorhandene Bibliothek ist ein Stub – baue neu"
+    if lib_has_stockfish "$OUT/iphoneos/libstockfish.a" \
+        && lib_has_stockfish "$OUT/iphonesimulator/libstockfish.a" \
+        && lib_has_arch "$OUT/iphonesimulator/libstockfish.a" "${SIM_ARCHS%% *}"; then
+        exit 0
+    fi
+    log "Vorhandene Bibliothek passt nicht – baue neu"
 fi
 
 if build_real; then
