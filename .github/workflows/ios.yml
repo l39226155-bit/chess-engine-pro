@@ -116,22 +116,7 @@ jobs:
         id: simulator
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-import json, re, sys
-name = sys.argv[1]
-devices = json.load(sys.stdin)["devices"]
-def version(runtime):
-    match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
-    return (int(match.group(1)), int(match.group(2) or 0)) if match else (0, 0)
-for runtime in sorted(devices, key=version, reverse=True):
-    if ".iOS-" not in runtime:
-        continue
-    for device in devices[runtime]:
-        if device.get("name") == name and device.get("isAvailable", True):
-            print(device["udid"])
-            sys.exit(0)
-sys.exit(1)
-' "$SIMULATOR")
+          UDID=$(xcrun simctl list devices available -j | python3 scripts/resolve-simulator.py "$SIMULATOR")
           if [ -z "$UDID" ]; then
             echo "Simulator $SIMULATOR not found"
             xcrun simctl list devices available
@@ -207,22 +192,7 @@ sys.exit(1)
         id: simulator
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-import json, re, sys
-name = sys.argv[1]
-devices = json.load(sys.stdin)["devices"]
-def version(runtime):
-    match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
-    return (int(match.group(1)), int(match.group(2) or 0)) if match else (0, 0)
-for runtime in sorted(devices, key=version, reverse=True):
-    if ".iOS-" not in runtime:
-        continue
-    for device in devices[runtime]:
-        if device.get("name") == name and device.get("isAvailable", True):
-            print(device["udid"])
-            sys.exit(0)
-sys.exit(1)
-' "$SIMULATOR")
+          UDID=$(xcrun simctl list devices available -j | python3 scripts/resolve-simulator.py "$SIMULATOR")
           if [ -z "$UDID" ]; then
             echo "Simulator $SIMULATOR not found"
             xcrun simctl list devices available
