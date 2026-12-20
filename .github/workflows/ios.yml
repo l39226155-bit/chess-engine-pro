@@ -112,10 +112,34 @@ jobs:
           name: ios-build-deps
           path: .
 
-      - name: Boot simulator early (background)
+      - name: Resolve simulator and boot early (background)
+        id: simulator
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          nohup xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 &
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+name = sys.argv[1]
+devices = json.load(sys.stdin)["devices"]
+def version(runtime):
+    match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+    return (int(match.group(1)), int(match.group(2) or 0)) if match else (0, 0)
+for runtime in sorted(devices, key=version, reverse=True):
+    if ".iOS-" not in runtime:
+        continue
+    for device in devices[runtime]:
+        if device.get("name") == name and device.get("isAvailable", True):
+            print(device["udid"])
+            sys.exit(0)
+sys.exit(1)
+' "$SIMULATOR")
+          if [ -z "$UDID" ]; then
+            echo "Simulator $SIMULATOR not found"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $SIMULATOR ($UDID)"
+          nohup xcrun simctl boot "$UDID" >/dev/null 2>&1 &
           echo "Simulator boot started in background while Xcode builds."
 
       - name: Restore unit test DerivedData cache
@@ -128,6 +152,10 @@ jobs:
             deriveddata-${{ runner.os }}-${{ runner.arch }}-unit-
             deriveddata-${{ runner.os }}-${{ runner.arch }}-build-
 
+      - name: Wait for simulator boot
+        run: |
+          xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
+
       - name: Run unit tests (chess rules, perft, PGN, engine, Stockfish chain)
         run: |
           set -o pipefail
@@ -135,7 +163,7 @@ jobs:
           xcodebuild test \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
-            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
+            -destination "id=${{ steps.simulator.outputs.udid }}" \
             -only-testing:ChessEngineProTests \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO \
@@ -175,10 +203,34 @@ jobs:
           name: ios-build-deps
           path: .
 
-      - name: Boot simulator early (background)
+      - name: Resolve simulator and boot early (background)
+        id: simulator
         run: |
           SIMULATOR="${{ inputs.simulator || 'iPhone 16' }}"
-          nohup xcrun simctl boot "$SIMULATOR" >/dev/null 2>&1 &
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+name = sys.argv[1]
+devices = json.load(sys.stdin)["devices"]
+def version(runtime):
+    match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+    return (int(match.group(1)), int(match.group(2) or 0)) if match else (0, 0)
+for runtime in sorted(devices, key=version, reverse=True):
+    if ".iOS-" not in runtime:
+        continue
+    for device in devices[runtime]:
+        if device.get("name") == name and device.get("isAvailable", True):
+            print(device["udid"])
+            sys.exit(0)
+sys.exit(1)
+' "$SIMULATOR")
+          if [ -z "$UDID" ]; then
+            echo "Simulator $SIMULATOR not found"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $SIMULATOR ($UDID)"
+          nohup xcrun simctl boot "$UDID" >/dev/null 2>&1 &
           echo "Simulator boot started in background while Xcode builds."
 
       - name: Restore GUI DerivedData cache
@@ -191,28 +243,47 @@ jobs:
             deriveddata-${{ runner.os }}-${{ runner.arch }}-build-
             deriveddata-${{ runner.os }}-${{ runner.arch }}-unit-
 
+      - name: Wait for simulator boot
+        run: |
+          xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
+
       - name: Run GUI tests (simulator)
         run: |
           set -o pipefail
           mkdir -p artifacts
-          xcodebuild test \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -destination "platform=iOS Simulator,name=${{ inputs.simulator || 'iPhone 16' }},OS=latest" \
-            -only-testing:ChessEngineProUITests \
-            -derivedDataPath DerivedData \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            | tee artifacts/ui-test.log
+          UDID="${{ steps.simulator.outputs.udid }}"
+          run_tests() {
+            xcodebuild test \
+              -project "$PROJECT" \
+              -scheme "$SCHEME" \
+              -destination "id=$UDID" \
+              -only-testing:ChessEngineProUITests \
+              -derivedDataPath DerivedData \
+              CODE_SIGN_IDENTITY="-" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=YES \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              | tee "$1"
+          }
+          status=0
+          run_tests artifacts/ui-test.log || status=$?
+          if [ "$status" -ne 0 ] && grep -q "Timed out waiting for AX loaded notification\|Timed out while loading Accessibility" artifacts/ui-test.log; then
+            echo "::warning::XCUITest runner could not initialize the simulator accessibility layer. Retrying the GUI test once."
+            cp artifacts/ui-test.log artifacts/ui-test-attempt1.log
+            xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+            xcrun simctl boot "$UDID" >/dev/null 2>&1 || true
+            xcrun simctl bootstatus "$UDID" -b
+            status=0
+            run_tests artifacts/ui-test.log || status=$?
+          fi
+          exit "$status"
 
       - name: Upload GUI test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ui-test-logs
-          path: artifacts/ui-test.log
+          path: artifacts/ui-test*.log
           if-no-files-found: ignore
           retention-days: 7
 
